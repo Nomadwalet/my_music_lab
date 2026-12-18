@@ -148,16 +148,26 @@
     let queue = [];
     let localTracks = [];
     let currentTrack = null;
-    let audiusHost = 'https://audius.co';
+
+    // Резервный список рабочих нод Audius
+    const FALLBACK_HOSTS = [
+        'https://audius.co',
+        'https://audius.co',
+        'https://audius.co',
+        'https://cultur3stake.com'
+    ];
+    let audiusHost = FALLBACK_HOSTS[0];
 
     async function getAudiusHost() {
         try {
             const res = await fetch('https://audius.co');
             const data = await res.json();
-            if (data.data && data.data.length > 0) {
+            if (data && data.data && data.data.length > 0) {
                 audiusHost = data.data[Math.floor(Math.random() * data.data.length)];
+                return;
             }
         } catch (e) {}
+        audiusHost = FALLBACK_HOSTS[Math.floor(Math.random() * FALLBACK_HOSTS.length)];
     }
 
     function updateMediaSession(track) {
@@ -177,25 +187,37 @@
         statusText.textContent = 'Подбираю треки...';
         try {
             await getAudiusHost();
-            const res = await fetch(`${audiusHost}/v1/tracks/search?query=${encodeURIComponent(currentGenre)}&limit=25`);
+            const searchUrl = `${audiusHost}/v1/tracks/search?query=${encodeURIComponent(currentGenre)}&limit=25&app_name=MyWaveApp`;
+            const res = await fetch(searchUrl);
+            if (!res.ok) throw new Error('HTTP ' + res.status);
             const json = await res.json();
-            if (json.data) {
+            
+            if (json && json.data) {
                 let fetched = json.data
                     .filter(t => !userPrefs.dislikedIds.includes(t.id) && t.is_streamable)
                     .map(t => ({
                         id: t.id,
                         title: t.title,
-                        artist: t.user.name,
-                        cover: t.artwork ? t.artwork['480x480'] : DEFAULT_COVER,
-                        url: `${audiusHost}/v1/tracks/${t.id}/stream`,
-                        score: (Math.random() * 10) + ((userPrefs.likedArtists[t.user.name] || 0) * 5)
+                        artist: t.user ? t.user.name : 'Неизвестный артист',
+                        cover: (t.artwork && t.artwork['480x480']) ? t.artwork['480x480'] : DEFAULT_COVER,
+                        url: `${audiusHost}/v1/tracks/${t.id}/stream?app_name=MyWaveApp`,
+                        score: (Math.random() * 10) + ((userPrefs.likedArtists[t.user?.name] || 0) * 5)
                     }));
                 fetched = fetched.concat(localTracks).sort((a, b) => b.score - a.score);
                 queue.push(...fetched);
                 statusText.textContent = 'Волна настроена';
+                return;
             }
         } catch (err) {
-            statusText.textContent = 'Нет связи с сервером музыки. Загрузите свои MP3.';
+            console.error(err);
+        }
+
+        // Если онлайн-API заблокирован провайдером, но есть локальные MP3
+        if (localTracks.length > 0) {
+            queue.push(...localTracks);
+            statusText.textContent = 'Играют ваши локальные MP3';
+        } else {
+            statusText.textContent = 'Сервер музыки недоступен (попробуйте включить VPN или добавьте MP3)';
         }
     }
 
@@ -209,6 +231,7 @@
         trackTitle.textContent = currentTrack.title;
         trackArtist.textContent = currentTrack.artist;
         coverImg.src = currentTrack.cover;
+        coverImg.onerror = () => { coverImg.src = DEFAULT_COVER; };
         audio.src = currentTrack.url;
         updateMediaSession(currentTrack);
 

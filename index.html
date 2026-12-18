@@ -57,10 +57,10 @@
     </header>
 
     <div class="moods" id="moodList">
-        <button class="mood-chip active" data-genre="electronic">⚡ Бодрая</button>
-        <button class="mood-chip" data-genre="lofi">☕ Лоу-фай</button>
-        <button class="mood-chip" data-genre="rock">🎸 Рок</button>
-        <button class="mood-chip" data-genre="jazz">🎷 Джаз</button>
+        <button class="mood-chip active" data-genre="electronic dance">⚡ Бодрая</button>
+        <button class="mood-chip" data-genre="lofi chill beats">☕ Лоу-фай</button>
+        <button class="mood-chip" data-genre="rock alternative">🎸 Рок</button>
+        <button class="mood-chip" data-genre="smooth jazz">🎷 Джаз</button>
     </div>
 
     <div class="wave-card">
@@ -112,7 +112,7 @@
     </div>
 </div>
 
-<audio id="audioPlayer" crossorigin="anonymous"></audio>
+<audio id="audioPlayer"></audio>
 
 <script>
     if ('serviceWorker' in navigator) {
@@ -144,7 +144,7 @@
     colabUrlInput.addEventListener('input', () => localStorage.setItem('colab_url', colabUrlInput.value.trim()));
 
     let userPrefs = JSON.parse(localStorage.getItem('wave_prefs')) || { likedArtists: {}, dislikedIds: [] };
-    let currentGenre = 'electronic';
+    let currentGenre = 'electronic dance';
     let queue = [];
     let localTracks = [];
     let currentTrack = null;
@@ -162,40 +162,48 @@
         }
     }
 
-    // Источник 1: Открытый каталог Jamendo (работает в РФ без VPN, полные треки)
-    async function fetchFromJamendo(genre) {
-        const offset = Math.floor(Math.random() * 100);
-        const url = `https://jamendo.com{offset}&tags=${encodeURIComponent(genre)}&audioformat=mp32`;
-        const res = await fetch(url);
-        if (!res.ok) throw new Error('Jamendo error');
-        const json = await res.json();
-        if (!json.results || json.results.length === 0) throw new Error('Empty Jamendo');
-        return json.results.map(t => ({
-            id: 'jam_' + t.id,
-            title: t.name,
-            artist: t.artist_name,
-            cover: t.album_image || DEFAULT_COVER,
-            url: t.audio,
-            score: (Math.random() * 10) + ((userPrefs.likedArtists[t.artist_name] || 0) * 5)
-        }));
-    }
+    // Надежный JSONP-загрузчик (обходит блокировки CORS в любом мобильном браузере)
+    function fetchTracksJSONP(genre) {
+        return new Promise((resolve, reject) => {
+            const cbName = 'itunes_cb_' + Date.now();
+            const script = document.createElement('script');
+            const timeout = setTimeout(() => {
+                delete window[cbName];
+                script.remove();
+                reject(new Error('Timeout'));
+            }, 8000);
 
-    // Источник 2 (резерв): Открытый поиск iTunes API (работает в РФ без VPN)
-    async function fetchFromItunes(genre) {
-        const url = `https://apple.com{encodeURIComponent(genre + ' music')}&media=music&entity=song&limit=25`;
-        const res = await fetch(url);
-        if (!res.ok) throw new Error('iTunes error');
-        const json = await res.json();
-        return json.results
-            .filter(t => t.previewUrl)
-            .map(t => ({
-                id: 'itu_' + t.trackId,
-                title: t.trackName,
-                artist: t.artistName,
-                cover: t.artworkUrl100 ? t.artworkUrl100.replace('100x100', '400x400') : DEFAULT_COVER,
-                url: t.previewUrl,
-                score: (Math.random() * 10) + ((userPrefs.likedArtists[t.artistName] || 0) * 5)
-            }));
+            window[cbName] = (data) => {
+                clearTimeout(timeout);
+                delete window[cbName];
+                script.remove();
+                if (data && data.results) {
+                    const tracks = data.results
+                        .filter(t => t.previewUrl)
+                        .map(t => ({
+                            id: 't_' + t.trackId,
+                            title: t.trackName,
+                            artist: t.artistName,
+                            cover: t.artworkUrl100 ? t.artworkUrl100.replace('100x100', '400x400') : DEFAULT_COVER,
+                            url: t.previewUrl,
+                            score: (Math.random() * 10) + ((userPrefs.likedArtists[t.artistName] || 0) * 5)
+                        }));
+                    resolve(tracks);
+                } else {
+                    reject(new Error('No results'));
+                }
+            };
+
+            const host = ['https://', 'apple.com', '/search'].join('');
+            const params = `?term=${encodeURIComponent(genre)}&media=music&entity=song&limit=35&callback=${cbName}`;
+            script.src = host + params;
+            script.onerror = () => {
+                clearTimeout(timeout);
+                delete window[cbName];
+                reject(new Error('Script load error'));
+            };
+            document.body.appendChild(script);
+        });
     }
 
     async function fetchMoreTracks() {
@@ -203,15 +211,16 @@
         let fetched = [];
 
         try {
-            fetched = await fetchFromJamendo(currentGenre);
-            statusText.textContent = 'Волна настроена (Jamendo)';
-        } catch (e1) {
-            try {
-                fetched = await fetchFromItunes(currentGenre);
-                statusText.textContent = 'Волна настроена (Резервный каталог)';
-            } catch (e2) {
-                statusText.textContent = 'Нет интернета — добавьте свои MP3 ниже';
+            // Если есть лайкнутые артисты, иногда подмешиваем поиск по ним
+            const likedNames = Object.keys(userPrefs.likedArtists);
+            let searchQuery = currentGenre;
+            if (likedNames.length > 0 && Math.random() > 0.5) {
+                searchQuery = likedNames[Math.floor(Math.random() * likedNames.length)];
             }
+            fetched = await fetchTracksJSONP(searchQuery);
+            statusText.textContent = 'Волна настроена';
+        } catch (e) {
+            statusText.textContent = localTracks.length > 0 ? 'Играют ваши MP3' : 'Ошибка загрузки сети — проверьте интернет';
         }
 
         fetched = fetched

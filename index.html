@@ -57,10 +57,10 @@
     </header>
 
     <div class="moods" id="moodList">
-        <button class="mood-chip active" data-genre="Electronic">⚡ Бодрая</button>
-        <button class="mood-chip" data-genre="Lo-Fi">☕ Лоу-фай</button>
-        <button class="mood-chip" data-genre="Rock">🎸 Рок</button>
-        <button class="mood-chip" data-genre="Jazz">🎷 Джаз</button>
+        <button class="mood-chip active" data-genre="electronic">⚡ Бодрая</button>
+        <button class="mood-chip" data-genre="lofi">☕ Лоу-фай</button>
+        <button class="mood-chip" data-genre="rock">🎸 Рок</button>
+        <button class="mood-chip" data-genre="jazz">🎷 Джаз</button>
     </div>
 
     <div class="wave-card">
@@ -144,31 +144,10 @@
     colabUrlInput.addEventListener('input', () => localStorage.setItem('colab_url', colabUrlInput.value.trim()));
 
     let userPrefs = JSON.parse(localStorage.getItem('wave_prefs')) || { likedArtists: {}, dislikedIds: [] };
-    let currentGenre = 'Electronic';
+    let currentGenre = 'electronic';
     let queue = [];
     let localTracks = [];
     let currentTrack = null;
-
-    // Резервный список рабочих нод Audius
-    const FALLBACK_HOSTS = [
-        'https://audius.co',
-        'https://audius.co',
-        'https://audius.co',
-        'https://cultur3stake.com'
-    ];
-    let audiusHost = FALLBACK_HOSTS[0];
-
-    async function getAudiusHost() {
-        try {
-            const res = await fetch('https://audius.co');
-            const data = await res.json();
-            if (data && data.data && data.data.length > 0) {
-                audiusHost = data.data[Math.floor(Math.random() * data.data.length)];
-                return;
-            }
-        } catch (e) {}
-        audiusHost = FALLBACK_HOSTS[Math.floor(Math.random() * FALLBACK_HOSTS.length)];
-    }
 
     function updateMediaSession(track) {
         if ('mediaSession' in navigator) {
@@ -183,42 +162,64 @@
         }
     }
 
+    // Источник 1: Открытый каталог Jamendo (работает в РФ без VPN, полные треки)
+    async function fetchFromJamendo(genre) {
+        const offset = Math.floor(Math.random() * 100);
+        const url = `https://jamendo.com{offset}&tags=${encodeURIComponent(genre)}&audioformat=mp32`;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error('Jamendo error');
+        const json = await res.json();
+        if (!json.results || json.results.length === 0) throw new Error('Empty Jamendo');
+        return json.results.map(t => ({
+            id: 'jam_' + t.id,
+            title: t.name,
+            artist: t.artist_name,
+            cover: t.album_image || DEFAULT_COVER,
+            url: t.audio,
+            score: (Math.random() * 10) + ((userPrefs.likedArtists[t.artist_name] || 0) * 5)
+        }));
+    }
+
+    // Источник 2 (резерв): Открытый поиск iTunes API (работает в РФ без VPN)
+    async function fetchFromItunes(genre) {
+        const url = `https://apple.com{encodeURIComponent(genre + ' music')}&media=music&entity=song&limit=25`;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error('iTunes error');
+        const json = await res.json();
+        return json.results
+            .filter(t => t.previewUrl)
+            .map(t => ({
+                id: 'itu_' + t.trackId,
+                title: t.trackName,
+                artist: t.artistName,
+                cover: t.artworkUrl100 ? t.artworkUrl100.replace('100x100', '400x400') : DEFAULT_COVER,
+                url: t.previewUrl,
+                score: (Math.random() * 10) + ((userPrefs.likedArtists[t.artistName] || 0) * 5)
+            }));
+    }
+
     async function fetchMoreTracks() {
-        statusText.textContent = 'Подбираю треки...';
+        statusText.textContent = 'Подбираю треки под ваш вкус...';
+        let fetched = [];
+
         try {
-            await getAudiusHost();
-            const searchUrl = `${audiusHost}/v1/tracks/search?query=${encodeURIComponent(currentGenre)}&limit=25&app_name=MyWaveApp`;
-            const res = await fetch(searchUrl);
-            if (!res.ok) throw new Error('HTTP ' + res.status);
-            const json = await res.json();
-            
-            if (json && json.data) {
-                let fetched = json.data
-                    .filter(t => !userPrefs.dislikedIds.includes(t.id) && t.is_streamable)
-                    .map(t => ({
-                        id: t.id,
-                        title: t.title,
-                        artist: t.user ? t.user.name : 'Неизвестный артист',
-                        cover: (t.artwork && t.artwork['480x480']) ? t.artwork['480x480'] : DEFAULT_COVER,
-                        url: `${audiusHost}/v1/tracks/${t.id}/stream?app_name=MyWaveApp`,
-                        score: (Math.random() * 10) + ((userPrefs.likedArtists[t.user?.name] || 0) * 5)
-                    }));
-                fetched = fetched.concat(localTracks).sort((a, b) => b.score - a.score);
-                queue.push(...fetched);
-                statusText.textContent = 'Волна настроена';
-                return;
+            fetched = await fetchFromJamendo(currentGenre);
+            statusText.textContent = 'Волна настроена (Jamendo)';
+        } catch (e1) {
+            try {
+                fetched = await fetchFromItunes(currentGenre);
+                statusText.textContent = 'Волна настроена (Резервный каталог)';
+            } catch (e2) {
+                statusText.textContent = 'Нет интернета — добавьте свои MP3 ниже';
             }
-        } catch (err) {
-            console.error(err);
         }
 
-        // Если онлайн-API заблокирован провайдером, но есть локальные MP3
-        if (localTracks.length > 0) {
-            queue.push(...localTracks);
-            statusText.textContent = 'Играют ваши локальные MP3';
-        } else {
-            statusText.textContent = 'Сервер музыки недоступен (попробуйте включить VPN или добавьте MP3)';
-        }
+        fetched = fetched
+            .filter(t => !userPrefs.dislikedIds.includes(t.id))
+            .concat(localTracks)
+            .sort((a, b) => b.score - a.score);
+
+        queue.push(...fetched);
     }
 
     async function playNext() {

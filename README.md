@@ -1,1 +1,1 @@
-# my_music_lab
+# my_music_lab.app

@@ -45,7 +45,7 @@
         .btn-ai { background: var(--ai); color: #fff; padding: 10px; border-radius: 12px; font-size: 13px; font-weight: 600; width: 100%; }
         .btn-ai:disabled { opacity: 0.5; }
         .btn-download { display: none; background: #26a69a; color: #fff; text-align: center; text-decoration: none; padding: 9px; border-radius: 12px; font-size: 12px; font-weight: 600; }
-        .status-text { text-align: center; font-size: 12px; color: var(--muted); min-height: 16px; }
+        .status-text { text-align: center; font-size: 12px; color: var(--muted); min-height: 16px; word-break: break-word; }
     </style>
 </head>
 <body>
@@ -85,16 +85,16 @@
         </div>
     </div>
 
-    <div class="status-text" id="statusText">Готово к запуску (v5)</div>
+    <div class="status-text" id="statusText">Готово к запуску (v6)</div>
 
     <div class="panel-box">
         <div style="font-size: 13px; font-weight: 600;">🎹 Инструментальный ИИ-кавер</div>
-        <input type="text" id="colabUrl" placeholder="Ссылка ngrok из Colab (https://...)">
+        <input type="text" id="colabUrl" placeholder="Вставьте ссылку trycloudflare из Colab">
         <select id="coverStyle">
+            <option value="acoustic fingerstyle guitar cover, warm sound, no vocals">🎸 Акустическая гитара</option>
             <option value="chill lo-fi hip hop beat, warm electric piano, instrumental">☕ Лоу-фай (Lo-Fi пианино)</option>
             <option value="smooth late night jazz, saxophone and piano, instrumental">🎷 Ночной джаз (Саксофон)</option>
             <option value="soft acoustic piano solo, emotional, no vocals">🎹 Соло на пианино</option>
-            <option value="acoustic fingerstyle guitar cover, warm sound, no vocals">🎸 Акустическая гитара</option>
         </select>
         <button class="btn-ai" id="makeCoverBtn">✨ Переиграть текущий трек</button>
         <a id="downloadCoverBtn" class="btn-download" download="ai_cover.wav">💾 Скачать готовый кавер</a>
@@ -136,35 +136,26 @@
     }
     const DEFAULT_COVER = makeDefaultCover();
 
-    // Собираем полные пути к MP3 по частям, чтобы исключить обрезание ссылок
     function getHelixUrl(num) {
-        const proto = 'https:' + '//';
-        const host = 'www' + '.soundhelix' + '.com';
-        const path = '/examples' + '/mp3' + '/SoundHelix-Song-' + num + '.mp3';
-        return proto + host + path;
+        return 'https:' + '//www' + '.soundhelix' + '.com/examples/mp3/SoundHelix-Song-' + num + '.mp3';
     }
 
     const BUILTIN_POOL = {
         electronic: [
             { id: 'b1', title: 'Electro Pulse #1', artist: 'SoundHelix Wave', url: getHelixUrl(1) },
-            { id: 'b2', title: 'Midnight Synth #2', artist: 'SoundHelix Wave', url: getHelixUrl(2) },
-            { id: 'b3', title: 'Neon Drive #3', artist: 'SoundHelix Wave', url: getHelixUrl(3) },
-            { id: 'b10', title: 'Cyber Horizon #10', artist: 'SoundHelix Wave', url: getHelixUrl(10) }
+            { id: 'b2', title: 'Midnight Synth #2', artist: 'SoundHelix Wave', url: getHelixUrl(2) }
         ],
         lofi: [
             { id: 'b4', title: 'Rainy Window #4', artist: 'ChillHop Wave', url: getHelixUrl(4) },
-            { id: 'b5', title: 'Late Night Coffee #5', artist: 'ChillHop Wave', url: getHelixUrl(5) },
-            { id: 'b11', title: 'Warm Vinyl #11', artist: 'ChillHop Wave', url: getHelixUrl(11) }
+            { id: 'b5', title: 'Late Night Coffee #5', artist: 'ChillHop Wave', url: getHelixUrl(5) }
         ],
         rock: [
             { id: 'b6', title: 'Guitar Riff #6', artist: 'Indie Rock Wave', url: getHelixUrl(6) },
-            { id: 'b7', title: 'Overdrive #7', artist: 'Indie Rock Wave', url: getHelixUrl(7) },
-            { id: 'b12', title: 'Garage Session #12', artist: 'Indie Rock Wave', url: getHelixUrl(12) }
+            { id: 'b7', title: 'Overdrive #7', artist: 'Indie Rock Wave', url: getHelixUrl(7) }
         ],
         jazz: [
             { id: 'b8', title: 'Velvet Sax #8', artist: 'Blue Note Wave', url: getHelixUrl(8) },
-            { id: 'b9', title: 'Evening Lounge #9', artist: 'Blue Note Wave', url: getHelixUrl(9) },
-            { id: 'b13', title: 'Midnight Club #13', artist: 'Blue Note Wave', url: getHelixUrl(13) }
+            { id: 'b9', title: 'Evening Lounge #9', artist: 'Blue Note Wave', url: getHelixUrl(9) }
         ]
     };
 
@@ -195,96 +186,14 @@
     let queue = [];
     let localTracks = [];
     let currentTrack = null;
-    let errorStreak = 0;
-
-    function updateMediaSession(track) {
-        if ('mediaSession' in navigator) {
-            navigator.mediaSession.metadata = new MediaMetadata({
-                title: track.title,
-                artist: track.artist,
-                album: 'Моя Волна'
-            });
-            navigator.mediaSession.setActionHandler('play', () => { audio.play(); playBtn.textContent = '⏸'; });
-            navigator.mediaSession.setActionHandler('pause', () => { audio.pause(); playBtn.textContent = '▶'; });
-            navigator.mediaSession.setActionHandler('nexttrack', () => playNext());
-        }
-    }
-
-    function loadJsonp(baseUrl, queryParams) {
-        return new Promise((resolve, reject) => {
-            const cb = 'cb_' + Math.random().toString(36).slice(2);
-            const s = document.createElement('script');
-            const timer = setTimeout(() => { delete window[cb]; s.remove(); reject('timeout'); }, 5000);
-            window[cb] = (data) => { clearTimeout(timer); delete window[cb]; s.remove(); resolve(data); };
-            s.src = baseUrl + '?' + queryParams + '&callback=' + cb;
-            s.onerror = () => { clearTimeout(timer); delete window[cb]; s.remove(); reject('blocked'); };
-            document.body.appendChild(s);
-        });
-    }
 
     async function fetchMoreTracks() {
-        statusText.textContent = 'Подбираю треки...';
-        let onlineTracks = [];
-
-        // 1. Пробуем Jamendo через JSONP
-        try {
-            const u1 = 'https:' + '//api' + '.jamendo' + '.com/v3.0/tracks/';
-            const offset = Math.floor(Math.random() * 50);
-            const q1 = 'client_id=56d30c95&format=json&limit=20&offset=' + offset + '&tags=' + encodeURIComponent(currentGenre) + '&audioformat=mp32';
-            const d1 = await loadJsonp(u1, q1);
-            if (d1 && d1.results && d1.results.length > 0) {
-                onlineTracks = d1.results.map(t => ({
-                    id: 'jam_' + t.id,
-                    title: t.name,
-                    artist: t.artist_name,
-                    cover: t.album_image || DEFAULT_COVER,
-                    url: t.audio
-                }));
-                statusText.textContent = 'Поток Jamendo подключён';
-            }
-        } catch (e) {}
-
-        // 2. Пробуем iTunes через JSONP
-        if (onlineTracks.length === 0) {
-            try {
-                const u2 = 'https:' + '//itunes' + '.apple' + '.com/search';
-                const likedNames = Object.keys(userPrefs.likedArtists);
-                const term = (likedNames.length > 0 && Math.random() > 0.5)
-                    ? likedNames[Math.floor(Math.random() * likedNames.length)]
-                    : currentGenre + ' music';
-                const q2 = 'term=' + encodeURIComponent(term) + '&media=music&entity=song&limit=20';
-                const d2 = await loadJsonp(u2, q2);
-                if (d2 && d2.results && d2.results.length > 0) {
-                    onlineTracks = d2.results.filter(t => t.previewUrl).map(t => ({
-                        id: 'itu_' + t.trackId,
-                        title: t.trackName,
-                        artist: t.artistName,
-                        cover: t.artworkUrl100 ? t.artworkUrl100.replace('100x100', '400x400') : DEFAULT_COVER,
-                        url: t.previewUrl
-                    }));
-                    statusText.textContent = 'Поток iTunes подключён';
-                }
-            } catch (e) {}
-        }
-
-        // 3. Резерв: встроенные полные MP3-треки SoundHelix
-        if (onlineTracks.length === 0) {
-            onlineTracks = (BUILTIN_POOL[currentGenre] || BUILTIN_POOL.electronic).map(t => ({
-                ...t,
-                cover: DEFAULT_COVER
-            }));
-            statusText.textContent = 'Играет встроенная волна';
-        }
-
-        const combined = onlineTracks
+        const pool = (BUILTIN_POOL[currentGenre] || BUILTIN_POOL.electronic).map(t => ({ ...t, cover: DEFAULT_COVER }));
+        const combined = pool
             .filter(t => !userPrefs.dislikedIds.includes(t.id))
             .concat(localTracks)
-            .map(t => ({
-                ...t,
-                score: (Math.random() * 10) + ((userPrefs.likedArtists[t.artist] || 0) * 5)
-            }))
+            .map(t => ({ ...t, score: (Math.random() * 10) + ((userPrefs.likedArtists[t.artist] || 0) * 5) }))
             .sort((a, b) => b.score - a.score);
-
         queue.push(...combined);
     }
 
@@ -298,15 +207,13 @@
         trackTitle.textContent = currentTrack.title;
         trackArtist.textContent = currentTrack.artist;
         coverImg.src = currentTrack.cover || DEFAULT_COVER;
-        coverImg.onerror = () => { coverImg.src = DEFAULT_COVER; };
         audio.src = currentTrack.url;
-        updateMediaSession(currentTrack);
 
         try {
             await audio.play();
-            errorStreak = 0;
             playBtn.textContent = '⏸';
             coverWrap.classList.add('playing');
+            statusText.textContent = currentTrack.fileObj ? 'Играет ваш MP3' : 'Играет встроенный поток';
         } catch (e) {
             playBtn.textContent = '▶';
             statusText.textContent = 'Нажмите ▶ для воспроизведения';
@@ -315,28 +222,37 @@
 
     makeCoverBtn.addEventListener('click', async () => {
         const apiUrl = colabUrlInput.value.trim().replace(/\/$/, "");
-        if (!apiUrl) return alert("Вставьте ссылку ngrok из Google Colab!");
-        if (!currentTrack) return alert("Сначала включите любой трек!");
+        if (!apiUrl) return alert("Вставьте ссылку trycloudflare из Google Colab!");
+        if (!currentTrack) return alert("Сначала включите трек!");
 
         makeCoverBtn.disabled = true;
         makeCoverBtn.textContent = "⏳ Нейросеть переигрывает (30 сек)...";
-        statusText.textContent = "Отправляю аудио в Google Colab...";
+        statusText.textContent = "Готовлю файл к отправке...";
 
         try {
-            const audioRes = await fetch(currentTrack.url);
-            const audioBlob = await audioRes.blob();
+            let fileBlob;
+            if (currentTrack.fileObj) {
+                fileBlob = currentTrack.fileObj;
+            } else {
+                const audioRes = await fetch(currentTrack.url);
+                fileBlob = await audioRes.blob();
+            }
+
+            statusText.textContent = "Отправляю в Colab (" + Math.round(fileBlob.size / 1024) + " КБ)...";
 
             const formData = new FormData();
-            formData.append("file", audioBlob, "track.mp3");
+            formData.append("file", fileBlob, "track.mp3");
             formData.append("style", document.getElementById('coverStyle').value);
 
             const coverRes = await fetch(apiUrl + '/make_cover', {
                 method: "POST",
-                headers: { "ngrok-skip-browser-warning": "true" },
                 body: formData
             });
 
-            if (!coverRes.ok) throw new Error("Ошибка сервера Colab");
+            if (!coverRes.ok) {
+                const errText = await coverRes.text();
+                throw new Error("HTTP " + coverRes.status + ": " + errText.slice(0, 80));
+            }
 
             const coverBlob = await coverRes.blob();
             const coverUrl = URL.createObjectURL(coverBlob);
@@ -352,7 +268,7 @@
             downloadCoverBtn.download = 'cover_' + currentTrack.title + '.wav';
             downloadCoverBtn.style.display = 'block';
         } catch (e) {
-            statusText.textContent = "Ошибка связи с Colab. Проверьте, запущен ли скрипт.";
+            statusText.textContent = "Ошибка: " + (e.message || "нет доступа к туннелю Colab (попробуйте включить VPN на телефоне)");
         } finally {
             makeCoverBtn.disabled = false;
             makeCoverBtn.textContent = "✨ Переиграть текущий трек";
@@ -360,7 +276,6 @@
     });
 
     playBtn.addEventListener('click', () => {
-        errorStreak = 0;
         if (!currentTrack) return playNext();
         if (audio.paused) { audio.play(); playBtn.textContent = '⏸'; coverWrap.classList.add('playing'); }
         else { audio.pause(); playBtn.textContent = '▶'; coverWrap.classList.remove('playing'); }
@@ -383,19 +298,6 @@
     });
 
     audio.addEventListener('ended', playNext);
-    audio.addEventListener('playing', () => { errorStreak = 0; });
-    audio.addEventListener('error', () => {
-        errorStreak++;
-        if (errorStreak >= 4) {
-            playBtn.textContent = '▶';
-            coverWrap.classList.remove('playing');
-            statusText.textContent = 'Аудиопоток недоступен — добавьте свои MP3 ниже';
-            return;
-        }
-        statusText.textContent = 'Пропускаю недоступный трек...';
-        setTimeout(playNext, 700);
-    });
-
     audio.addEventListener('timeupdate', () => {
         if (!audio.duration) return;
         progressBar.style.width = ((audio.currentTime / audio.duration) * 100) + '%';
@@ -414,7 +316,6 @@
             chip.classList.add('active');
             currentGenre = chip.dataset.genre;
             queue = [];
-            errorStreak = 0;
             playNext();
         });
     });
@@ -426,12 +327,12 @@
             artist: 'Моя коллекция (MP3)',
             cover: DEFAULT_COVER,
             url: URL.createObjectURL(file),
-            score: Math.random() * 12
+            fileObj: file,
+            score: 100 + Math.random()
         }));
         document.getElementById('localCount').textContent = 'Добавлено: ' + localTracks.length + ' шт.';
         queue.unshift(...localTracks);
-        errorStreak = 0;
-        if (!currentTrack || audio.paused) playNext();
+        playNext();
     });
 </script>
 </body>

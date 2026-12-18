@@ -7,7 +7,6 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="manifest" href="/manifest.json">
-    <link rel="apple-touch-icon" href="https://flaticon.com">
     <title>Моя Волна</title>
     <style>
         :root {
@@ -45,6 +44,7 @@
         input, select { width: 100%; background: #121217; border: 1px solid rgba(255,255,255,0.12); color: #fff; padding: 9px 12px; border-radius: 12px; font-size: 12px; outline: none; }
         .btn-ai { background: var(--ai); color: #fff; padding: 10px; border-radius: 12px; font-size: 13px; font-weight: 600; width: 100%; }
         .btn-ai:disabled { opacity: 0.5; }
+        .btn-download { display: none; background: #26a69a; color: #fff; text-align: center; text-decoration: none; padding: 9px; border-radius: 12px; font-size: 12px; font-weight: 600; }
         .status-text { text-align: center; font-size: 12px; color: var(--muted); min-height: 16px; }
     </style>
 </head>
@@ -65,7 +65,7 @@
 
     <div class="wave-card">
         <div class="cover-wrap" id="coverWrap">
-            <img id="coverImg" src="https://flaticon.com" alt="Cover">
+            <img id="coverImg" alt="Cover">
         </div>
         <div class="track-title" id="trackTitle">Нажмите Старт</div>
         <div class="track-artist" id="trackArtist">Бесконечный поток + ИИ-каверы</div>
@@ -97,6 +97,7 @@
             <option value="acoustic fingerstyle guitar cover, warm sound, no vocals">🎸 Акустическая гитара</option>
         </select>
         <button class="btn-ai" id="makeCoverBtn">✨ Переиграть текущий трек</button>
+        <a id="downloadCoverBtn" class="btn-download" download="ai_cover.wav">💾 Скачать готовый кавер</a>
     </div>
 
     <div class="panel-box row-between" style="flex-direction: row;">
@@ -118,6 +119,8 @@
         navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
 
+    const DEFAULT_COVER = "data:image/svg+xml;utf8,<svg xmlns='http://w3.org' viewBox='0 0 200 200'><defs><radialGradient id='g' cx='50%' cy='50%' r='50%'><stop offset='0%' stop-color='%23ffcc00'/><stop offset='100%' stop-color='%231a1a22'/></radialGradient></defs><rect width='200' height='200' fill='url(%23g)'/><text x='50%' y='56%' font-size='72' text-anchor='middle' fill='%23ffffff'>🎵</text></svg>";
+
     const audio = document.getElementById('audioPlayer');
     const playBtn = document.getElementById('playBtn');
     const likeBtn = document.getElementById('likeBtn');
@@ -133,8 +136,10 @@
     const statusText = document.getElementById('statusText');
     const algoBadge = document.getElementById('algoBadge');
     const makeCoverBtn = document.getElementById('makeCoverBtn');
+    const downloadCoverBtn = document.getElementById('downloadCoverBtn');
     const colabUrlInput = document.getElementById('colabUrl');
 
+    coverImg.src = DEFAULT_COVER;
     colabUrlInput.value = localStorage.getItem('colab_url') || '';
     colabUrlInput.addEventListener('input', () => localStorage.setItem('colab_url', colabUrlInput.value.trim()));
 
@@ -143,16 +148,24 @@
     let queue = [];
     let localTracks = [];
     let currentTrack = null;
-    const DEFAULT_COVER = 'https://flaticon.com';
+    let audiusHost = 'https://audius.co';
 
-    // Подключение системного виджета на экране блокировки телефона
+    async function getAudiusHost() {
+        try {
+            const res = await fetch('https://audius.co');
+            const data = await res.json();
+            if (data.data && data.data.length > 0) {
+                audiusHost = data.data[Math.floor(Math.random() * data.data.length)];
+            }
+        } catch (e) {}
+    }
+
     function updateMediaSession(track) {
         if ('mediaSession' in navigator) {
             navigator.mediaSession.metadata = new MediaMetadata({
                 title: track.title,
                 artist: track.artist,
-                album: 'Моя Волна',
-                artwork: [{ src: track.cover, sizes: '512x512', type: 'image/png' }]
+                album: 'Моя Волна'
             });
             navigator.mediaSession.setActionHandler('play', () => { audio.play(); playBtn.textContent = '⏸'; });
             navigator.mediaSession.setActionHandler('pause', () => { audio.pause(); playBtn.textContent = '▶'; });
@@ -163,7 +176,8 @@
     async function fetchMoreTracks() {
         statusText.textContent = 'Подбираю треки...';
         try {
-            const res = await fetch(`https://audius.co{encodeURIComponent(currentGenre)}&limit=25`);
+            await getAudiusHost();
+            const res = await fetch(`${audiusHost}/v1/tracks/search?query=${encodeURIComponent(currentGenre)}&limit=25`);
             const json = await res.json();
             if (json.data) {
                 let fetched = json.data
@@ -173,7 +187,7 @@
                         title: t.title,
                         artist: t.user.name,
                         cover: t.artwork ? t.artwork['480x480'] : DEFAULT_COVER,
-                        url: `https://audius.co{t.id}/stream`,
+                        url: `${audiusHost}/v1/tracks/${t.id}/stream`,
                         score: (Math.random() * 10) + ((userPrefs.likedArtists[t.user.name] || 0) * 5)
                     }));
                 fetched = fetched.concat(localTracks).sort((a, b) => b.score - a.score);
@@ -181,12 +195,13 @@
                 statusText.textContent = 'Волна настроена';
             }
         } catch (err) {
-            statusText.textContent = 'Ошибка сети. Добавьте свои MP3.';
+            statusText.textContent = 'Нет связи с сервером музыки. Загрузите свои MP3.';
         }
     }
 
     async function playNext() {
         likeBtn.classList.remove('active');
+        downloadCoverBtn.style.display = 'none';
         if (queue.length < 3) await fetchMoreTracks();
         if (queue.length === 0) return;
 
@@ -240,6 +255,10 @@
             audio.play();
             playBtn.textContent = '⏸';
             statusText.textContent = "Готово! Играет ваш ИИ-кавер";
+
+            downloadCoverBtn.href = coverUrl;
+            downloadCoverBtn.download = `cover_${currentTrack.title}.wav`;
+            downloadCoverBtn.style.display = 'block';
         } catch (e) {
             statusText.textContent = "Ошибка связи с Colab. Проверьте, запущен ли скрипт.";
         } finally {

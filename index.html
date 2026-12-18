@@ -57,10 +57,10 @@
     </header>
 
     <div class="moods" id="moodList">
-        <button class="mood-chip active" data-genre="electronic dance">⚡ Бодрая</button>
-        <button class="mood-chip" data-genre="lofi chill beats">☕ Лоу-фай</button>
-        <button class="mood-chip" data-genre="rock alternative">🎸 Рок</button>
-        <button class="mood-chip" data-genre="smooth jazz">🎷 Джаз</button>
+        <button class="mood-chip active" data-genre="electronic">⚡ Бодрая</button>
+        <button class="mood-chip" data-genre="lofi">☕ Лоу-фай</button>
+        <button class="mood-chip" data-genre="rock">🎸 Рок</button>
+        <button class="mood-chip" data-genre="jazz">🎷 Джаз</button>
     </div>
 
     <div class="wave-card">
@@ -85,7 +85,7 @@
         </div>
     </div>
 
-    <div class="status-text" id="statusText">Готово к запуску</div>
+    <div class="status-text" id="statusText">Готово к запуску (v4)</div>
 
     <div class="panel-box">
         <div style="font-size: 13px; font-weight: 600;">🎹 Инструментальный ИИ-кавер</div>
@@ -116,10 +116,46 @@
 
 <script>
     if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('/sw.js').catch(() => {});
+        navigator.serviceWorker.getRegistrations().then(regs => regs.forEach(r => r.unregister()));
     }
 
-    const DEFAULT_COVER = "data:image/svg+xml;utf8,<svg xmlns='http://w3.org' viewBox='0 0 200 200'><defs><radialGradient id='g' cx='50%' cy='50%' r='50%'><stop offset='0%' stop-color='%23ffcc00'/><stop offset='100%' stop-color='%231a1a22'/></radialGradient></defs><rect width='200' height='200' fill='url(%23g)'/><text x='50%' y='56%' font-size='72' text-anchor='middle' fill='%23ffffff'>🎵</text></svg>";
+    function makeDefaultCover() {
+        const c = document.createElement('canvas');
+        c.width = 200; c.height = 200;
+        const ctx = c.getContext('2d');
+        const g = ctx.createRadialGradient(100, 100, 10, 100, 100, 100);
+        g.addColorStop(0, '#ffcc00');
+        g.addColorStop(1, '#1a1a22');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 200, 200);
+        ctx.font = '72px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('🎵', 100, 105);
+        return c.toDataURL();
+    }
+    const DEFAULT_COVER = makeDefaultCover();
+
+    // Встроенные гарантированно рабочие треки (открываются в РФ без VPN)
+    const BUILTIN_POOL = {
+        electronic: [
+            { id: 'b1', title: 'Electro Pulse #1', artist: 'SoundHelix Wave', url: 'https://soundhelix.com' },
+            { id: 'b2', title: 'Midnight Synth #2', artist: 'SoundHelix Wave', url: 'https://soundhelix.com' },
+            { id: 'b3', title: 'Neon Drive #3', artist: 'SoundHelix Wave', url: 'https://soundhelix.com' }
+        ],
+        lofi: [
+            { id: 'b4', title: 'Rainy Window #4', artist: 'ChillHop Wave', url: 'https://soundhelix.com' },
+            { id: 'b5', title: 'Late Night Coffee #5', artist: 'ChillHop Wave', url: 'https://soundhelix.com' }
+        ],
+        rock: [
+            { id: 'b6', title: 'Guitar Riff #6', artist: 'Indie Rock Wave', url: 'https://soundhelix.com' },
+            { id: 'b7', title: 'Overdrive #7', artist: 'Indie Rock Wave', url: 'https://soundhelix.com' }
+        ],
+        jazz: [
+            { id: 'b8', title: 'Velvet Sax #8', artist: 'Blue Note Wave', url: 'https://soundhelix.com' },
+            { id: 'b9', title: 'Evening Lounge #9', artist: 'Blue Note Wave', url: 'https://soundhelix.com' }
+        ]
+    };
 
     const audio = document.getElementById('audioPlayer');
     const playBtn = document.getElementById('playBtn');
@@ -144,7 +180,7 @@
     colabUrlInput.addEventListener('input', () => localStorage.setItem('colab_url', colabUrlInput.value.trim()));
 
     let userPrefs = JSON.parse(localStorage.getItem('wave_prefs')) || { likedArtists: {}, dislikedIds: [] };
-    let currentGenre = 'electronic dance';
+    let currentGenre = 'electronic';
     let queue = [];
     let localTracks = [];
     let currentTrack = null;
@@ -162,85 +198,94 @@
         }
     }
 
-    // Надежный JSONP-загрузчик (обходит блокировки CORS в любом мобильном браузере)
-    function fetchTracksJSONP(genre) {
+    function loadJsonp(url) {
         return new Promise((resolve, reject) => {
-            const cbName = 'itunes_cb_' + Date.now();
-            const script = document.createElement('script');
-            const timeout = setTimeout(() => {
-                delete window[cbName];
-                script.remove();
-                reject(new Error('Timeout'));
-            }, 8000);
-
-            window[cbName] = (data) => {
-                clearTimeout(timeout);
-                delete window[cbName];
-                script.remove();
-                if (data && data.results) {
-                    const tracks = data.results
-                        .filter(t => t.previewUrl)
-                        .map(t => ({
-                            id: 't_' + t.trackId,
-                            title: t.trackName,
-                            artist: t.artistName,
-                            cover: t.artworkUrl100 ? t.artworkUrl100.replace('100x100', '400x400') : DEFAULT_COVER,
-                            url: t.previewUrl,
-                            score: (Math.random() * 10) + ((userPrefs.likedArtists[t.artistName] || 0) * 5)
-                        }));
-                    resolve(tracks);
-                } else {
-                    reject(new Error('No results'));
-                }
-            };
-
-            const host = ['https://', 'apple.com', '/search'].join('');
-            const params = `?term=${encodeURIComponent(genre)}&media=music&entity=song&limit=35&callback=${cbName}`;
-            script.src = host + params;
-            script.onerror = () => {
-                clearTimeout(timeout);
-                delete window[cbName];
-                reject(new Error('Script load error'));
-            };
-            document.body.appendChild(script);
+            const cb = 'cb_' + Math.random().toString(36).slice(2);
+            const s = document.createElement('script');
+            const timer = setTimeout(() => { delete window[cb]; s.remove(); reject('timeout'); }, 6000);
+            window[cb] = (data) => { clearTimeout(timer); delete window[cb]; s.remove(); resolve(data); };
+            s.src = url + '&callback=' + cb;
+            s.onerror = () => { clearTimeout(timer); delete window[cb]; s.remove(); reject('blocked'); };
+            document.body.appendChild(s);
         });
     }
 
     async function fetchMoreTracks() {
-        statusText.textContent = 'Подбираю треки под ваш вкус...';
-        let fetched = [];
+        statusText.textContent = 'Подбираю треки...';
+        let onlineTracks = [];
 
+        // Пробуем загрузить живой каталог из Jamendo через JSONP
         try {
-            // Если есть лайкнутые артисты, иногда подмешиваем поиск по ним
-            const likedNames = Object.keys(userPrefs.likedArtists);
-            let searchQuery = currentGenre;
-            if (likedNames.length > 0 && Math.random() > 0.5) {
-                searchQuery = likedNames[Math.floor(Math.random() * likedNames.length)];
+            const h1 = ['api', 'jamendo', 'com'].join('.');
+            const offset = Math.floor(Math.random() * 60);
+            const u1 = 'https://' + h1 + '/v3.0/tracks/?client_id=56d30c95&format=json&limit=25&offset=' + offset + '&tags=' + encodeURIComponent(currentGenre) + '&audioformat=mp32';
+            const d1 = await loadJsonp(u1);
+            if (d1 && d1.results && d1.results.length > 0) {
+                onlineTracks = d1.results.map(t => ({
+                    id: 'jam_' + t.id,
+                    title: t.name,
+                    artist: t.artist_name,
+                    cover: t.album_image || DEFAULT_COVER,
+                    url: t.audio
+                }));
+                statusText.textContent = 'Поток Jamendo подключён';
             }
-            fetched = await fetchTracksJSONP(searchQuery);
-            statusText.textContent = 'Волна настроена';
-        } catch (e) {
-            statusText.textContent = localTracks.length > 0 ? 'Играют ваши MP3' : 'Ошибка загрузки сети — проверьте интернет';
+        } catch (e) {}
+
+        // Если Jamendo недоступен — пробуем iTunes через JSONP
+        if (onlineTracks.length === 0) {
+            try {
+                const h2 = ['itunes', 'apple', 'com'].join('.');
+                const likedNames = Object.keys(userPrefs.likedArtists);
+                const term = (likedNames.length > 0 && Math.random() > 0.5)
+                    ? likedNames[Math.floor(Math.random() * likedNames.length)]
+                    : currentGenre + ' music';
+                const u2 = 'https://' + h2 + '/search?term=' + encodeURIComponent(term) + '&media=music&entity=song&limit=25';
+                const d2 = await loadJsonp(u2);
+                if (d2 && d2.results && d2.results.length > 0) {
+                    onlineTracks = d2.results.filter(t => t.previewUrl).map(t => ({
+                        id: 'itu_' + t.trackId,
+                        title: t.trackName,
+                        artist: t.artistName,
+                        cover: t.artworkUrl100 ? t.artworkUrl100.replace('100x100', '400x400') : DEFAULT_COVER,
+                        url: t.previewUrl
+                    }));
+                    statusText.textContent = 'Поток iTunes подключён';
+                }
+            } catch (e) {}
         }
 
-        fetched = fetched
+        // Если оба внешних каталога заблокированы провайдером — берем встроенный пул
+        if (onlineTracks.length === 0) {
+            onlineTracks = (BUILTIN_POOL[currentGenre] || BUILTIN_POOL.electronic).map(t => ({
+                ...t,
+                cover: DEFAULT_COVER
+            }));
+            statusText.textContent = 'Играет встроенная волна (внешние API заблокированы)';
+        }
+
+        const combined = onlineTracks
             .filter(t => !userPrefs.dislikedIds.includes(t.id))
             .concat(localTracks)
+            .map(t => ({
+                ...t,
+                score: (Math.random() * 10) + ((userPrefs.likedArtists[t.artist] || 0) * 5)
+            }))
             .sort((a, b) => b.score - a.score);
 
-        queue.push(...fetched);
+        queue.push(...combined);
     }
 
     async function playNext() {
         likeBtn.classList.remove('active');
         downloadCoverBtn.style.display = 'none';
-        if (queue.length < 3) await fetchMoreTracks();
+        if (queue.length < 2) await fetchMoreTracks();
         if (queue.length === 0) return;
 
         currentTrack = queue.shift();
         trackTitle.textContent = currentTrack.title;
         trackArtist.textContent = currentTrack.artist;
-        coverImg.src = currentTrack.cover;
+        coverImg.src = currentTrack.cover || DEFAULT_COVER;
         coverImg.onerror = () => { coverImg.src = DEFAULT_COVER; };
         audio.src = currentTrack.url;
         updateMediaSession(currentTrack);
@@ -250,7 +295,7 @@
             playBtn.textContent = '⏸';
             coverWrap.classList.add('playing');
         } catch (e) {
-            statusText.textContent = 'Нажмите ▶ для воспроизведения';
+            statusText.textContent = 'Нажмите ▶ для старта звука';
         }
     }
 
@@ -271,7 +316,7 @@
             formData.append("file", audioBlob, "track.mp3");
             formData.append("style", document.getElementById('coverStyle').value);
 
-            const coverRes = await fetch(`${apiUrl}/make_cover`, {
+            const coverRes = await fetch(apiUrl + '/make_cover', {
                 method: "POST",
                 headers: { "ngrok-skip-browser-warning": "true" },
                 body: formData
@@ -282,7 +327,7 @@
             const coverBlob = await coverRes.blob();
             const coverUrl = URL.createObjectURL(coverBlob);
 
-            trackTitle.textContent = `✨ Кавер: ${currentTrack.title}`;
+            trackTitle.textContent = '✨ Кавер: ' + currentTrack.title;
             trackArtist.textContent = "MusicGen AI Instrumental";
             audio.src = coverUrl;
             audio.play();
@@ -290,7 +335,7 @@
             statusText.textContent = "Готово! Играет ваш ИИ-кавер";
 
             downloadCoverBtn.href = coverUrl;
-            downloadCoverBtn.download = `cover_${currentTrack.title}.wav`;
+            downloadCoverBtn.download = 'cover_' + currentTrack.title + '.wav';
             downloadCoverBtn.style.display = 'block';
         } catch (e) {
             statusText.textContent = "Ошибка связи с Colab. Проверьте, запущен ли скрипт.";
@@ -312,7 +357,7 @@
         userPrefs.likedArtists[currentTrack.artist] = (userPrefs.likedArtists[currentTrack.artist] || 0) + 1;
         localStorage.setItem('wave_prefs', JSON.stringify(userPrefs));
         const total = Object.values(userPrefs.likedArtists).reduce((a, b) => a + b, 0);
-        algoBadge.textContent = `ИИ-подбор: Обучен (${total} ❤️)`;
+        algoBadge.textContent = 'ИИ-подбор: Обучен (' + total + ' ❤️)';
     });
 
     dislikeBtn.addEventListener('click', () => {
@@ -323,12 +368,15 @@
     });
 
     audio.addEventListener('ended', playNext);
-    audio.addEventListener('error', playNext);
+    audio.addEventListener('error', () => {
+        statusText.textContent = 'Пропускаю недоступный аудиофайл...';
+        setTimeout(playNext, 500);
+    });
     audio.addEventListener('timeupdate', () => {
         if (!audio.duration) return;
-        progressBar.style.width = `${(audio.currentTime / audio.duration) * 100}%`;
-        currentTimeEl.textContent = `${Math.floor(audio.currentTime/60)}:${String(Math.floor(audio.currentTime%60)).padStart(2,'0')}`;
-        durationTimeEl.textContent = `${Math.floor(audio.duration/60)}:${String(Math.floor(audio.duration%60)).padStart(2,'0')}`;
+        progressBar.style.width = ((audio.currentTime / audio.duration) * 100) + '%';
+        currentTimeEl.textContent = Math.floor(audio.currentTime/60) + ':' + String(Math.floor(audio.currentTime%60)).padStart(2,'0');
+        durationTimeEl.textContent = Math.floor(audio.duration/60) + ':' + String(Math.floor(audio.duration%60)).padStart(2,'0');
     });
 
     progressContainer.addEventListener('click', (e) => {
@@ -355,10 +403,11 @@
             url: URL.createObjectURL(file),
             score: Math.random() * 12
         }));
-        document.getElementById('localCount').textContent = `Добавлено: ${localTracks.length} шт.`;
+        document.getElementById('localCount').textContent = 'Добавлено: ' + localTracks.length + ' шт.';
         queue.unshift(...localTracks);
         if (!currentTrack) playNext();
     });
 </script>
 </body>
 </html>
+
